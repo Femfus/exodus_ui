@@ -1,1 +1,2019 @@
-placeholder
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Exodus — UI Design Reference</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<!--
+  ═══════════════════════════════════════════════════════════════════════════════
+  EXODUS LOADER — MASTER UI DESIGN REFERENCE
+  ═══════════════════════════════════════════════════════════════════════════════
+
+  PURPOSE
+  ───────
+  This file is the single source of truth for every pixel in the Exodus Loader
+  UI. Any implementation decision that is not covered by this file is undefined
+  and should be raised as a design question before coding.
+
+  HOW TO READ THIS FILE
+  ─────────────────────
+  Each section mirrors a layer of the ImGui implementation:
+    §01  Live preview  — four-state overview rendered in HTML (1:1 fidelity)
+    §02  Colour tokens — every named colour with hex, ImVec4 float, and usage
+    §03  Typography    — font sizes, weights, and where each is used
+    §04  Spacing grid  — all padding, gap, and margin values with pixel values
+    §05  Component specs — every reusable element with exact draw instructions
+    §06  State machine  — all transitions and the conditions that trigger them
+    §07  Layout geometry — window sizes, child regions, and anchor rules
+    §08  Animation     — spinner arc, timing, and easing
+    §09  ImGui style block — the exact ApplyImGuiStyle() call to use
+    §10  Per-view draw order — step-by-step render sequence for each state
+
+  IMPLEMENTATION NOTES FOR DEAR IMGUI
+  ────────────────────────────────────
+  • All drawing that needs sub-pixel control (borders, icons, spinner) is done
+    via ImDrawList, not via ImGui widgets.  Widgets are only used for text input
+    and invisible hit-test buttons.
+  • Every position is derived from parent-size math.  No magic numbers.
+  • Font atlas must bake DM Sans at: 14 px (body), 22 px, 28 px, 32 px, 36 px.
+  • Window chrome (title bar, drag, close, minimise) is custom-drawn.
+  • Background radial glow uses three stacked AddCircleFilled calls with very
+    low alpha (4–6 / 255) to approximate the CSS radial-gradient.
+
+  ═══════════════════════════════════════════════════════════════════════════════
+-->
+
+<style>
+/* ───────────────────────────────────────────────────────
+   DESIGN TOKENS  (mirror UIHelpers.h exactly)
+   ─────────────────────────────────────────────────────── */
+:root {
+  /* Surface colours */
+  --bg:          #1a1a1a;   /* ImVec4(0.102, 0.102, 0.102, 1)  — root background    */
+  --panel:       #222222;   /* ImVec4(0.133, 0.133, 0.133, 1)  — sidebar, ChildBg   */
+  --panel2:      #2a2a2a;   /* ImVec4(0.165, 0.165, 0.165, 1)  — card fill, track   */
+
+  /* Borders */
+  --border:      rgba(255,255,255,0.08);   /* faint  — separators, icon-box border  */
+  --border2:     rgba(255,255,255,0.12);   /* medium — field border, card border    */
+
+  /* Accent — purple */
+  --purple:      #7c5cbf;                  /* ImVec4(0.486, 0.361, 0.749, 1)        */
+  --purple-light:#9b7fd4;                  /* ImVec4(0.608, 0.498, 0.831, 1)        */
+  --purple-dim:  rgba(124,92,191,0.15);    /* selected card fill overlay            */
+  --purple-focus:rgba(124,92,191,0.50);    /* input focus border                    */
+  --purple-glow: rgba(124,92,191,0.04);    /* radial background glow (very subtle)  */
+
+  /* Accent — green */
+  --green:       #4caf78;   /* ImVec4(0.298, 0.686, 0.471, 1)  — inject bar default */
+  --green-hover: #5ac489;   /* ImVec4(0.353, 0.769, 0.537, 1)  — inject bar hover   */
+  --green-dark:  #387d59;   /* ImVec4(0.220, 0.490, 0.350, 1)  — inject bar loaded  */
+
+  /* Accent — red */
+  --red:         #e05c6e;   /* ImVec4(0.878, 0.361, 0.431, 1)  — warnings, errors   */
+
+  /* Text */
+  --text:        #e8e8e8;   /* ImVec4(0.910, 0.910, 0.910, 1)  — primary text       */
+  --text-dim:    #888888;   /* ImVec4(0.533, 0.533, 0.533, 1)  — secondary text     */
+  --text-muted:  #555555;   /* ImVec4(0.333, 0.333, 0.333, 1)  — placeholder, roles */
+
+  /* Changelog add colour (NOT pure green — softer) */
+  --cl-add:      #6aaa88;   /* ImVec4(0.416, 0.667, 0.533, 1)                       */
+
+  /* Typography */
+  --font:        'DM Sans', sans-serif;
+  --mono:        'JetBrains Mono', monospace;
+
+  /* Radii */
+  --r-panel:     8px;    /* window/panel rounding                                   */
+  --r-card:      8px;    /* game card, input field border-radius                    */
+  --r-icon:      6px;    /* icon box, avatar, build-tab rounding                    */
+  --r-bar:       2px;    /* progress bar, inject bar (NO rounding — flat rectangle) */
+}
+
+/* ── Reset ──────────────────────────────────────────── */
+*,*::before,*::after { box-sizing:border-box; margin:0; padding:0; }
+html { scroll-behavior:smooth; }
+body {
+  background:#111;
+  color:var(--text);
+  font-family:var(--font);
+  font-size:14px;
+  line-height:1.5;
+  min-height:100vh;
+}
+::selection { background:var(--purple); color:#fff; }
+::-webkit-scrollbar { width:4px; }
+::-webkit-scrollbar-track { background:transparent; }
+::-webkit-scrollbar-thumb { background:#333; border-radius:2px; }
+
+/* ── Doc page shell ─────────────────────────────────── */
+.page { max-width:1400px; margin:0 auto; padding:48px 40px 96px; }
+
+/* ── Section header ─────────────────────────────────── */
+.sec { margin-bottom:72px; }
+.sec-hd {
+  display:flex; align-items:center; gap:12px;
+  margin-bottom:32px;
+  padding-bottom:16px;
+  border-bottom:1px solid var(--border);
+}
+.sec-num {
+  font-size:10px; font-weight:700; letter-spacing:0.14em;
+  color:var(--purple-light); font-family:var(--mono);
+  background:rgba(124,92,191,0.10);
+  border:1px solid rgba(124,92,191,0.20);
+  padding:3px 8px; border-radius:4px;
+}
+.sec-title {
+  font-size:14px; font-weight:600; letter-spacing:0.01em;
+  color:var(--text);
+}
+.sec-line { flex:1; height:1px; background:var(--border); }
+
+/* ── Cards / detail boxes ───────────────────────────── */
+.card {
+  background:var(--panel);
+  border:1px solid var(--border);
+  border-radius:var(--r-panel);
+  padding:22px 24px 24px;
+  /* cards that contain <pre> need to clip overflow cleanly */
+  overflow:hidden;
+}
+.card h4 {
+  font-size:10px; font-weight:600; letter-spacing:0.1em;
+  text-transform:uppercase; color:var(--text-muted);
+  margin-bottom:10px;
+  display:flex; align-items:center; gap:8px;
+}
+/* pre blocks inside cards don't need extra top margin — card padding handles it */
+.card pre { margin-top:8px; }
+.grid-auto { display:grid; grid-template-columns:repeat(auto-fit,minmax(440px,1fr)); gap:20px; }
+
+/* ── Annotations / notes ────────────────────────────── */
+.note {
+  display:flex; gap:12px; align-items:flex-start;
+  background:rgba(124,92,191,0.06);
+  border:1px solid rgba(124,92,191,0.18);
+  border-left:3px solid rgba(124,92,191,0.50);
+  border-radius:8px; padding:14px 16px;
+  font-size:12px; color:var(--text-dim); line-height:1.6;
+  margin-top:16px;
+}
+.note-icon { color:var(--purple-light); flex-shrink:0; line-height:1.4; }
+.note-warn { background:rgba(232,160,64,0.05); border-color:rgba(232,160,64,0.18); border-left-color:rgba(232,160,64,0.60); }
+.note-warn .note-icon { color:#e8a040; }
+.note-err  { background:rgba(224,92,110,0.05); border-color:rgba(224,92,110,0.18); border-left-color:rgba(224,92,110,0.60); }
+.note-err  .note-icon { color:var(--red); }
+
+/* ── Inline code ────────────────────────────────────── */
+code {
+  font-family:var(--mono); font-size:11px;
+  color:var(--purple-light); background:rgba(124,92,191,0.12);
+  padding:1px 5px; border-radius:3px;
+}
+pre {
+  font-family:var(--mono); font-size:11.5px; color:#888;
+  line-height:1.75; overflow-x:auto; white-space:pre;
+  background:#0d0d0d;
+  border:1px solid var(--border);
+  border-radius:6px;
+  padding:14px 16px;
+  margin-top:12px;
+  /* Custom scrollbar so horizontal overflow is obvious */
+  scrollbar-width:thin;
+  scrollbar-color:#333 transparent;
+  max-height:400px;
+  overflow-y:auto;
+}
+pre::-webkit-scrollbar { height:6px; width:6px; }
+pre::-webkit-scrollbar-track { background:transparent; }
+pre::-webkit-scrollbar-thumb { background:#333; border-radius:3px; }
+pre::-webkit-scrollbar-thumb:hover { background:#444; }
+pre .k { color:var(--purple-light); }  /* keyword / identifier */
+pre .c { color:#4a4a4a; }              /* comment              */
+pre .v { color:#9ec9a0; }              /* value / number       */
+pre .s { color:#c9a09e; }              /* string               */
+
+/* ── Pill badges ────────────────────────────────────── */
+.pill {
+  display:inline-flex; align-items:center;
+  font-size:10px; font-weight:500; letter-spacing:0.04em;
+  padding:3px 9px; border-radius:20px;
+  border:1px solid var(--border2);
+  color:var(--text-dim); background:var(--panel);
+}
+.pill-p { border-color:rgba(124,92,191,0.35); color:var(--purple-light); background:rgba(124,92,191,0.10); }
+.pill-g { border-color:rgba(76,175,120,0.35);  color:var(--green);        background:rgba(76,175,120,0.10);  }
+.pill-r { border-color:rgba(224,92,110,0.35);  color:var(--red);          background:rgba(224,92,110,0.10);  }
+
+/* ═══════════════════════════════════════════════════════
+   PAGE HEADER
+   ═══════════════════════════════════════════════════════ */
+.page-hd {
+  display:flex; justify-content:space-between; align-items:flex-end;
+  flex-wrap:wrap; gap:16px;
+  margin-bottom:56px; padding-bottom:32px;
+  border-bottom:1px solid var(--border);
+  position:relative;
+}
+/* Subtle purple glow under the header logo */
+.page-hd::after {
+  content:'';
+  position:absolute; bottom:-2px; left:0;
+  width:200px; height:1px;
+  background:linear-gradient(90deg, var(--purple), transparent);
+  pointer-events:none;
+}
+.page-hd-logo {
+  font-family:var(--font); font-size:38px; font-weight:300;
+  letter-spacing:-0.01em; line-height:1; user-select:none;
+}
+.page-hd-logo .o { color:var(--purple); }
+.page-hd-sub {
+  font-size:11px; color:var(--text-muted);
+  margin-top:6px; letter-spacing:0.06em; text-transform:uppercase;
+}
+.page-hd-pills { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+
+/* ═══════════════════════════════════════════════════════
+   §01  FOUR-STATE LIVE PREVIEW
+   ═══════════════════════════════════════════════════════
+
+   The grid below is a 1:1 (aspect-ratio-scaled) simulation
+   of the actual application window in all four states.
+   All measurements in this grid are authoritative.
+
+   Grid structure
+   ──────────────
+   ┌─────────────┬─────────────┐
+   │  LOGIN      │  LOADING    │
+   │  480×520    │  480×520    │
+   ├─────────────┼─────────────┤
+   │  RESTRICTED │  DASHBOARD  │
+   │  480×520    │  860×560    │  ← different window size; scaled proportionally
+   └─────────────┴─────────────┘
+
+   The outer container uses a 3px gap between cells — this gap
+   represents the OS compositor gap between separate windows in the
+   design mockup, NOT a border that appears in production.
+   ═══════════════════════════════════════════════════════ */
+.quad {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:3px;
+  background:#0d0d0d;
+  border-radius:14px;
+  overflow:hidden;
+  /* aspect-ratio locks the preview to the same proportions as the screenshot */
+  aspect-ratio:1120/740;
+}
+
+/* Every panel shares the same base style */
+.qp {
+  background:var(--bg);
+  position:relative;
+  overflow:hidden;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+}
+
+/*
+  RADIAL BACKGROUND GLOW
+  ───────────────────────
+  Every panel has an extremely subtle purple elliptical glow that
+  originates from the top-centre of the window. This is NOT a hard
+  visual element — it is barely visible and adds depth.
+
+  CSS: radial-gradient(ellipse at 50% 0%, rgba(124,92,191,0.04) 0%, transparent 70%)
+  ImGui: three stacked AddCircleFilled() at the top-centre of each child window:
+    dl->AddCircleFilled({cx, winY},       winW*0.60, IM_COL32(124,92,191, 4), 64)
+    dl->AddCircleFilled({cx, winY},       winW*0.38, IM_COL32(124,92,191, 5), 48)
+    dl->AddCircleFilled({cx, winY},       winW*0.20, IM_COL32(124,92,191, 6), 32)
+  where cx = winX + winW*0.5, winY = top of the child window (screen coords).
+  Call BEFORE any widget draws so the glow is behind everything.
+*/
+.qp::before {
+  content:'';
+  position:absolute; inset:0; pointer-events:none;
+  background:radial-gradient(ellipse at 50% 0%, rgba(124,92,191,0.05) 0%, transparent 68%);
+}
+
+/*
+  PANEL STATE LABELS
+  ──────────────────
+  The "LOGIN", "LOADING" etc. labels visible in the top-left corner
+  of each panel in the screenshot are NOT part of the production UI.
+  They are design-reference annotations only and must NOT be rendered
+  in the shipped application.
+*/
+.qlabel {
+  position:absolute; top:13px; left:15px;
+  font-size:9px; font-weight:600; letter-spacing:0.14em;
+  text-transform:uppercase; color:var(--text-muted);
+  font-family:var(--mono);
+  z-index:2; pointer-events:none;
+}
+
+/* ─────────────────────────────────────
+   LOGO  "Exodus"
+   ─────────────────────────────────────
+   Three segments rendered in sequence:
+     "Ex"  → ColText  (#e8e8e8)
+     "o"   → ColPurple (#7c5cbf)  ← ONLY the letter "o"
+     "dus" → ColText  (#e8e8e8)
+   Font: DM Sans weight 300 (Light)
+   Sizes used:
+     36px  — login, loading, restricted (large centred logo)
+     20px  — dashboard sidebar (small left-aligned logo)
+   Letter-spacing: -0.01em
+
+   ImGui: rendered as three separate dl->AddText() calls, each
+   advancing pos.x by the previous segment's CalcTextSizeA width.
+   All three share the same Y baseline.
+   ────────────────────────────────────── */
+.logo {
+  font-family:var(--font);
+  font-weight:300;
+  letter-spacing:-0.01em;
+  line-height:1;
+  color:var(--text);
+  user-select:none;
+}
+.logo .o { color:var(--purple); }
+.logo-lg { font-size:36px; }   /* login / loading / restricted */
+.logo-sm { font-size:20px; }   /* dashboard sidebar            */
+
+/* ─────────────────────────────────────
+   PANEL A — LOGIN
+   480 × 520 px window (excl. 32px title bar)
+   Usable content area: 480 × 488 px
+
+   Content column: 280px wide, centred both axes.
+   Vertical layout (top → bottom, all values in px):
+     logo height (36px font ≈ 36px)
+     gap                           36
+     input field — username        38   (height)
+     gap                           10
+     input field — password        38
+     gap                           24
+     authenticate button           40
+   ─────────────────────────────────────
+   Total content height ≈ 222px
+   Vertical offset = (488 - 222) / 2 ≈ 133px from content area top
+   ────────────────────────────────────── */
+
+/* Login content column */
+.login-col {
+  display:flex; flex-direction:column; align-items:center;
+  width:280px; gap:0;
+}
+.login-logo-gap { height:36px; }  /* gap between logo and first field */
+
+/*
+  INPUT FIELD (username + password)
+  ───────────────────────────────────
+  Dimensions:  280px × 38px
+  Background:  var(--panel)  #222222
+  Border:      1px solid var(--border2)  rgba(255,255,255,0.12)
+  Border-radius: 8px  ← rounded corners are clearly visible in the screenshot
+
+  Left icon zone (36px wide):
+  ┌──────────────────────────────────────┐  ← 38px tall
+  │ [icon 36px] │    text / placeholder  │
+  └──────────────────────────────────────┘
+     ↑ divider line at x=36 from field left
+     1px, rgba(255,255,255,0.12), inset 8px top/bottom
+
+  Icons are SVG vector paths drawn via ImDrawList (NOT FontAwesome).
+  They are centred in the 36×38 icon zone:
+    Person icon: circle (head r=3) + arc (shoulders, half-circle below)
+    Lock icon:   rect (body) + arc (shackle top)
+
+  Focus state: border-color changes to rgba(124,92,191,0.50)
+  No box-shadow / glow in ImGui — just the border colour change.
+
+  Placeholder text colour: var(--text-muted) #555555
+  Input text colour:       var(--text-dim)   #888888
+  Password mask:           ImGuiInputTextFlags_Password  →  "••••••"
+
+  ImGui draw sequence for ONE field:
+    1. dl->AddRectFilled(fp, {fp.x+280, fp.y+38}, ColPanel, 8.f)    // bg
+    2. dl->AddRect(fp, {fp.x+280, fp.y+38}, ColBorder2, 8.f)        // border
+    3. DrawPersonIcon / DrawLockIcon via dl->PathArcTo + PathStroke  // icon
+    4. dl->AddLine({fp.x+36,fp.y+8},{fp.x+36,fp.y+30}, ColBorder2) // divider
+    5. ImGui::SetNextItemWidth(244); ImGui::InputTextWithHint(...)   // text input
+    6. if(IsItemActive) dl->AddRect(fp,..., ColPurpleFocus, 8.f)    // focus ring
+*/
+.ifield {
+  width:100%; height:38px;
+  display:flex; align-items:center;
+  background:var(--panel);
+  border:1px solid var(--border2);
+  border-radius:8px;
+  overflow:hidden;
+  cursor:text;
+  transition:border-color 0.12s;
+  margin-bottom:10px;
+}
+.ifield:last-of-type { margin-bottom:0; }
+.ifield:focus-within { border-color:var(--purple-focus); }
+
+.ifield-icon {
+  width:36px; height:100%;
+  display:flex; align-items:center; justify-content:center;
+  flex-shrink:0;
+  border-right:1px solid var(--border2);
+  color:var(--text-muted);
+}
+.ifield-text {
+  flex:1; padding:0 10px;
+  font-family:var(--font); font-size:13px;
+  color:var(--text-muted);
+  background:transparent; border:none; outline:none;
+  pointer-events:none;
+}
+
+/*
+  AUTHENTICATE BUTTON
+  ────────────────────
+  280px × 40px
+  Background: var(--purple) #7c5cbf
+  Hover:      var(--purple-light) #9b7fd4
+  Active:     #5f3f99  (darker)
+  Border-radius: 8px
+  Text: white, 13px, weight 500, centred
+  In ImGui: PurpleButton("Authenticate", {280, 40})
+*/
+.auth-btn {
+  width:100%; height:40px; margin-top:24px;
+  background:var(--purple); border:none; border-radius:8px;
+  color:#fff; font-family:var(--font); font-size:13px; font-weight:500;
+  cursor:pointer; letter-spacing:0.02em;
+  transition:background 0.12s;
+}
+.auth-btn:hover { background:var(--purple-light); }
+
+/* ─────────────────────────────────────
+   PANEL B — LOADING
+   480 × 520 px window
+
+   Content column: 280px wide, centred both axes.
+   Vertical layout (all values in px):
+     logo                          36px high
+     gap                           32
+     spinner diameter              64   (radius=32)
+     gap                           28
+     progress bar height           4
+     gap                           16
+     step rows (5×20px each)      100
+   ─────────────────────────────────────
+   Total ≈ 280px; offset ≈ (488-280)/2 ≈ 104px from top
+
+   ARC SPINNER
+   ───────────
+   Diameter: 64px (radius=32px)
+   Track:    AddCircle, rgba(255,255,255,0.06), thickness=4px, 48 segments
+   Arc:      AddPath split into two halves for gradient illusion:
+               Half 1 (leading):  ColPurple      (#7c5cbf) — from a0 to a0+2.5
+               Half 2 (trailing): ColPurpleLight (#9b7fd4) — from a0+2.5 to a0+5.0
+   Arc span: 5.0 radians ≈ 286.5°  (leaves a ~73° gap)
+   Speed:    5.0 rad/s  → full revolution ≈ 1.257 s
+   Driven by: ImGui::GetTime() — pure delta-time, no state required.
+   Code:
+     float t  = (float)ImGui::GetTime();
+     float a0 = fmodf(t * 5.f, 2.f * M_PI);
+     float a1 = a0 + 5.0f;
+     float am = a0 + 2.5f;                        // midpoint
+     dl->AddCircle(c, r, IM_COL32(255,255,255,15), 48, 4.f);
+     dl->PathArcTo(c, r, a0, am, 24); dl->PathStroke(ColPurple,      false, 4.f);
+     dl->PathArcTo(c, r, am, a1, 24); dl->PathStroke(ColPurpleLight, false, 4.f);
+
+   PROGRESS BAR (in loading view)
+   ──────────────────────────────
+   Width:    280px (fixed content column width)
+   Height:   4px
+   Track:    ColPanel2 (#2a2a2a), radius=2px
+   Fill:     gradient left→right: ColPurple → ColPurpleLight
+             using dl->AddRectFilledMultiColor()
+             width = contentW * GetLoadingProgress()
+   The progress is driven by completed loading steps, not time.
+   ────────────────────────────────────── */
+.loading-col {
+  display:flex; flex-direction:column; align-items:center;
+  gap:28px; width:280px;
+}
+/*
+  DUAL-RING COUNTER-ROTATING SPINNER
+  ────────────────────────────────────
+  Two concentric square borders rotate in opposite directions using
+  ease-in-out alternate timing — producing the organic "breathing"
+  feel of the reference loader style.
+
+  Colour mapping (keeps project palette):
+    Outer ring: ColPurple      #7c5cbf  (was white in reference — swapped to brand colour)
+    Inner ring: ColPurpleLight #9b7fd4  (was #FF3D00 — swapped to brand accent)
+
+  ImGui equivalent: two overlapping PathArcTo arcs with their own
+  time offsets and reversed direction on the inner one.
+    outer: a0 = fmodf(t * 5.f, 2π)          // forward
+    inner: a0 = fmodf(-t * 5.f, 2π)         // reverse
+  Both use the same 5.0-radian arc span; the counter-rotation creates
+  the converging/diverging gap effect visible in the HTML preview.
+
+  Border thickness: 2px (matches reference exactly).
+  Size: 48×48px in the HTML preview; scales to radius=24 in ImGui.
+*/
+.spinner-wrap {
+  width:48px; height:48px;
+  display:inline-block;
+  position:relative;
+  flex-shrink:0;
+}
+.spinner-wrap::before,
+.spinner-wrap::after {
+  content:'';
+  box-sizing:border-box;
+  width:48px; height:48px;
+  border:2px solid transparent;
+  position:absolute;
+  left:0; top:0;
+  border-radius:4px;
+}
+/* Outer ring — ColPurple, rotates forward */
+.spinner-wrap::before {
+  border-color: var(--purple);
+  animation: spin-fwd 2s ease-in-out infinite alternate;
+}
+/* Inner ring — ColPurpleLight, rotates in reverse */
+.spinner-wrap::after {
+  border-color: var(--purple-light);
+  animation: spin-rev 2s ease-in-out infinite alternate-reverse;
+}
+@keyframes spin-fwd {
+  0%   { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes spin-rev {
+  0%   { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+.progress-bar {
+  width:280px; height:4px; background:var(--panel2);
+  border-radius:2px; overflow:hidden; position:relative;
+}
+.progress-fill {
+  height:100%; width:60%;
+  background:linear-gradient(90deg, var(--purple), var(--purple-light));
+  border-radius:2px;
+}
+
+/* ─────────────────────────────────────
+   PANEL C — RESTRICTED
+   480 × 520 px window
+
+   Content column: 300px wide (slightly wider than login for the
+   longer warning text), centred both axes.
+
+   Vertical layout (all values in px):
+     logo                          36px high
+     gap                           24
+     line 1: "Debugging tool detected:"   ≈ 18  (font 13px + itemSpacing)
+     line 2: "{App Name}."                ≈ 18
+     line 3: "Tampering attempts…"        ≈ 18   ← RED, weight 500
+     line 4: "You're HWID has been…"      ≈ 16   ← smaller 11px
+     gap                           24
+     progress bar                  4
+   ─────────────────────────────────────
+   All four text lines are CENTRE-ALIGNED within the 300px column.
+   Each line is individually measured and SetCursorPosX'd in ImGui:
+     float lx = ox + (contentW - ImGui::CalcTextSize(tmp).x) * 0.5f;
+     ImGui::SetCursorPosX(lx);
+     ImGui::TextUnformatted(tmp);
+
+   Text colours:
+     Line 1 (dim text)  → ColTextDim   #888888
+     Line 2 ({App Name})→ ColText      #e8e8e8  (slightly brighter — identifies the app)
+     Line 3 (tamper)    → ColRed       #e05c6e  weight 500
+     Line 4 (sub)       → ColTextMuted #555555  font ~11px
+
+   PROGRESS BAR (in restricted view)
+   ───────────────────────────────────
+   This bar is PURELY COSMETIC / STATIC — it does not advance.
+   Width:  300px; Height: 4px
+   Fill:   60% of width  →  180px
+   Gradient: left→right ColPurple → ColPurpleLight (using AddRectFilledMultiColor)
+   Shimmer: an additional bright overlay rect at the LEADING EDGE of the fill:
+     x0 = fillEnd + 2%  →  fillEnd + 6px
+     x1 = fillEnd + 10% →  fillEnd + 30px
+     colour: rgba(255,255,255,0.12)
+     radius: 2px
+   This produces the bright "tail" visible in the screenshot.
+   ────────────────────────────────────── */
+.restr-col {
+  display:flex; flex-direction:column; align-items:center;
+  text-align:center; width:300px; gap:0;
+}
+.restr-col .logo-lg { margin-bottom:24px; }
+.restr-msg  { font-size:13px; color:var(--text-dim);   line-height:1.6; }
+.restr-val  { font-size:13px; color:var(--text);       line-height:1.6; }
+.restr-warn { font-size:13px; color:var(--red); font-weight:500; line-height:1.6; }
+.restr-sub  { font-size:11px; color:var(--text-muted); line-height:1.6; margin-bottom:24px; }
+.prog-wrap {
+  width:100%; height:4px;
+  background:var(--panel2); border-radius:2px;
+  overflow:visible; position:relative;
+}
+.prog-fill {
+  height:100%; width:60%; border-radius:2px;
+  background:linear-gradient(90deg, var(--purple), var(--purple-light));
+  position:relative;
+}
+/* shimmer cap at leading edge */
+.prog-fill::after {
+  content:''; position:absolute;
+  right:-30px; top:0;
+  width:28px; height:100%;
+  background:rgba(255,255,255,0.12);
+  border-radius:2px;
+}
+
+/* ─────────────────────────────────────
+   PANEL D — DASHBOARD
+   860 × 560 px window  (different from the other three states)
+   Usable content below 32px title bar: 860 × 528 px
+
+   TWO-COLUMN LAYOUT
+   ─────────────────
+   Left sidebar:  220px wide, full height, background: ColPanel (#222222)
+   Divider:       1px solid ColBorder (rgba(255,255,255,0.08))  — vertical line
+   Right panel:   (860 - 220 - 1) = 639px wide, full height, background: ColBg (#1a1a1a)
+
+   ImGui structure:
+     ImGui::BeginChild("##sb",  {220,  winH}, false, NoScrollbar) → RenderSidebar()
+     ImGui::SameLine(0,0); [draw 1px divider line]; ImGui::SameLine(0,1)
+     ImGui::BeginChild("##rc",  {639,  winH}, false, NoScrollbar) → RenderMainPanel()
+   ────────────────────────────────────── */
+.qp.dash {
+  padding:0; align-items:stretch; justify-content:flex-start;
+  flex-direction:row;
+}
+.dash-layout {
+  display:grid;
+  grid-template-columns:220px 1px 1fr;
+  width:100%; height:100%;
+}
+
+/*
+  ─── SIDEBAR (220px) ───────────────────────────────────
+  Background:    ColPanel  #222222
+  Right border:  1px solid ColBorder rgba(255,255,255,0.08)
+
+  INNER PADDING
+    Top:  18px before logo
+    Left/Right:  16px  (CARD_PAD constant)
+    Bottom: user strip at bottom, 0 explicit padding (flex pushes it)
+
+  LOGO in sidebar
+    Font: 20px DM Sans weight 300, left-aligned at x=CARD_PAD (16px)
+    Top:  18px from sidebar top
+    Below logo gap: 14px before first card
+
+  GAME CARDS
+    Width:  220 - 2*16 = 188px
+    Height: 56px each
+    Gap between cards: 8px
+    Border-radius: 8px  ← rounded corners must be visible
+
+    Unselected card:
+      Background: ColPanel2  #2a2a2a
+      Border:     1px solid ColBorder2  rgba(255,255,255,0.12)
+      Text:       ColTextDim  #888888
+
+    Selected card (first item, OSU, in screenshot):
+      Background overlay: ColPurpleDim rgba(124,92,191,0.15) on top of ColPanel2
+      Border:     1px solid ColPurple  #7c5cbf
+      Text:       ColText  #e8e8e8
+
+    Hover card (not selected):
+      Background: ColPanel2 (already set)  — no change needed for basic hover
+      Border:     ColBorder2 (no change)
+      Cursor:     pointer
+
+    ICON BOX inside each card
+      Size:     36×36px
+      Position: 10px from card left edge, vertically centred = (56-36)/2 = 10px from top/bottom
+      Background: ColBg  #1a1a1a
+      Border:    1px solid ColBorder  rgba(255,255,255,0.08)
+      Border-radius: 6px
+
+      The icon box in the screenshot is EMPTY (no game-specific icon drawn).
+      The box is purely a visual placeholder.
+      Game icons (osu ring, CS2 crosshair, TF2 cross) are drawn inside using
+      ImDrawList primitives. See DrawGameIcon() in UIHelpers.h.
+
+    GAME NAME text
+      Position: x = icon_box_right + 10px
+               y = card_top + (56 - lineHeight) / 2  (vertically centred)
+      Colour:   see selected/unselected above
+
+  USER STRIP (bottom of sidebar)
+    Top separator: 1px solid ColBorder rgba(255,255,255,0.08)
+    Padding inside:
+      Top:  10px after separator
+      Left: 16px (CARD_PAD)
+    Row height: 32px (avatar height)
+
+    AVATAR SQUARE
+      Size:         32×32px
+      Border-radius: 6px
+      Background:   linear-gradient diagonal:
+                    TL = rgb(90,64,128)   →  TR = rgb(124,92,191)
+                    BL = rgb(124,92,191)  →  BR = rgb(90,64,128)
+                    In ImGui: AddRectFilledMultiColor() with four corner colours
+      Border:       1px solid ColBorder2 rgba(255,255,255,0.12), radius=6px
+      Content:      avatarInitial letter, centred (CalcTextSize to find centre)
+                    Colour: rgba(255,255,255,0.86)
+
+    USERNAME text (right of avatar, x = avatarRight + 10)
+      Font: 12px, weight 500, ColText #e8e8e8
+      Y:    centred block = avatarTop + (32 - 2*lineH - 3) * 0.5
+
+    ROLE text (below username, same x)
+      Font: 10px (body font at 10px), weight 400, ColTextMuted #555555
+      Y:    username_y + lineH + 3px
+
+    LOGOUT ARROW (right side)
+      Position: x = sidebar_right - CARD_PAD - 4px (from right edge), y = avatar_centreY
+      Size:     12px
+      Colour:   ColTextMuted
+      Shape:    rightward arrow with vertical bar on left:
+                → drawn via AddLine() calls in DrawLogoutArrow()
+      Hit area: InvisibleButton("##usr", {sidebarW, 32}) placed at rowPos
+  ────────────────────────────────────── */
+.dash-left {
+  background:var(--panel);
+  border-right:1px solid var(--border);
+  display:flex; flex-direction:column;
+  padding:18px 16px 0;
+  gap:0; overflow:hidden;
+}
+.dash-divider { width:1px; background:var(--border); flex-shrink:0; }
+.dash-logo-gap { height:14px; flex-shrink:0; }  /* gap after logo, before cards */
+.game-cards { display:flex; flex-direction:column; gap:8px; flex-shrink:0; }
+.game-card {
+  display:flex; align-items:center; gap:0;
+  height:56px;
+  background:var(--panel2);
+  border:1px solid var(--border2);
+  border-radius:8px;   /* ← must be rendered in ImGui too */
+  padding:0; overflow:hidden; cursor:pointer;
+  transition:border-color 0.12s, background 0.12s;
+  position:relative;
+}
+.game-card.sel { background:var(--panel2); border-color:var(--purple); }
+.game-card.sel::after {
+  content:''; position:absolute; inset:0; border-radius:8px;
+  background:var(--purple-dim); pointer-events:none;
+}
+.game-card:hover:not(.sel) { background:#2e2e2e; }
+
+.gc-iconbox {
+  width:36px; height:36px; flex-shrink:0;
+  margin:0 10px;                             /* 10px from card left, 10px before text */
+  background:var(--bg);
+  border:1px solid var(--border);
+  border-radius:6px;
+  display:flex; align-items:center; justify-content:center;
+  color:var(--text-muted);
+}
+.gc-name {
+  font-size:13px; font-weight:500;
+  color:var(--text-dim);
+  padding-right:10px;
+}
+.game-card.sel .gc-name { color:var(--text); }
+
+/* spacer between cards and user strip */
+.dash-spacer { flex:1; }
+
+/*
+  USER STRIP
+*/
+.user-strip {
+  border-top:1px solid var(--border);
+  padding:10px 0 13px;
+  display:flex; align-items:center; gap:10px;
+}
+.user-avatar {
+  width:32px; height:32px; flex-shrink:0;
+  border-radius:6px;
+  background:linear-gradient(135deg, rgb(90,64,128), rgb(124,92,191));
+  border:1px solid var(--border2);
+  display:flex; align-items:center; justify-content:center;
+  font-size:13px; font-weight:500; color:rgba(255,255,255,0.86);
+}
+.user-info { flex:1; min-width:0; }
+.user-name { font-size:12px; font-weight:500; color:var(--text); }
+.user-role { font-size:10px; color:var(--text-muted); margin-top:1px; }
+.user-logout {
+  width:18px; height:18px; flex-shrink:0;
+  display:flex; align-items:center; justify-content:center;
+  color:var(--text-muted); cursor:pointer;
+  transition:color 0.12s;
+}
+.user-logout:hover { color:var(--text-dim); }
+
+/*
+  ─── RIGHT PANEL (639px wide) ──────────────────────────
+  Background: ColBg #1a1a1a
+  Also receives the radial glow (same ::before trick as other panels)
+  but scaled to 639px width.
+
+  GAME HEADER ROW  (top of right panel)
+    Top padding:  16px
+    Left padding: 20px  (consistent with CARD_PAD + 4px)
+
+    Header icon box:
+      Size: 42×42px  (slightly larger than sidebar card icon box)
+      Background: ColPanel #222222
+      Border:    1px solid ColBorder2 rgba(255,255,255,0.12)
+      Border-radius: 8px
+      Contains same DrawGameIcon() call
+
+    Game name text (right of icon box, x = icon_right + 12):
+      Font: 14px, weight 600, ColText #e8e8e8
+      Y:    icon_top + 4px  (slight top offset for visual balance)
+
+    Build type text (below game name):
+      Font: 11px, weight 400, ColTextMuted #555555
+      Y:    gameName_y + lineH + 2px
+
+  HORIZONTAL SEPARATOR
+    After header row, 14px gap, then 1px line ColBorder, then 12px gap.
+    This separator divides the fixed header from the scrollable area.
+    In ImGui: HSeparator() helper draws via AddLine() + Dummy(w,1).
+
+  BUILD TYPE TABS  (below separator)
+    Three pill buttons: "Release" | "Nightly" | "Experimental"
+    Each: 90×28px, 6px gap between them
+    Border-radius: 6px
+    Active tab:   background=ColPanel2, border=ColPurple, text=ColPurpleLight
+    Inactive tab: background=ColBg,     border=ColBorder, text=ColTextMuted
+    (Visible in the screenshot though partially cut off at right of header area)
+
+  CHANGELOG (below tabs)
+    Left padding:  20px
+    Each line: "[+] text" or "[-] text"
+    "[+]" prefix colour: #6aaa88  (ColChangelogAdd — green-tinted)
+    "[-]" prefix colour: ColTextDim #888888
+    Line text colour:    ColTextDim #888888
+    Line height:         ~1.65  (ItemSpacing.y = 3px between lines)
+    Extra gap before first "[-]" block: 4px VSpace
+    Font: 12px body
+
+  INJECT BAR  (bottom of RIGHT PANEL only, NOT full window width)
+  ──────────────────────────────────────────────────────────────
+  This is the most important detail of the dashboard:
+  The inject bar is anchored to the BOTTOM of the right child window.
+  It does NOT span the sidebar.
+
+  Height:  48px
+  Width:   right panel width = 639px
+  Y:       childWindowHeight - 48  (always flush to bottom regardless of content)
+
+  Top border: 1px solid ColBorder rgba(255,255,255,0.08)
+              drawn at y = barTop
+
+  Background (default/inject):
+    Solid fill: ColGreen  #4caf78  (rgb(76,175,120))
+    ImGui:  dl->AddRectFilled({bS.x, bS.y+1}, bE, ToU32(ColGreen()))
+
+  Background (hover):
+    ColGreenHover  #5ac489
+
+  Background (loaded/unload state):
+    ColGreenDark  #387d59  (darker green indicates mod is currently active)
+
+  Text:
+    "inject" — white, 15px (body font), weight 500, centred
+    "unload" — same, when mod is loaded
+    Letter-spacing: 0.04em
+    Position: CalcTextSize → centre within the 639×48 rect
+
+  Hit area: InvisibleButton("##inj", {barW, 48}) placed at bS
+  Toggle:   IsItemClicked → SetModLoaded(!loaded)
+
+  IMPORTANT — NO border-radius on inject bar.
+  It is a flat rectangle flush to the bottom corners of the window.
+  The right panel's child window clips it naturally.
+  ────────────────────────────────────── */
+.dash-right {
+  display:flex; flex-direction:column; overflow:hidden;
+  position:relative;
+}
+.dash-right::before {  /* glow scoped to right panel */
+  content:''; position:absolute; inset:0; pointer-events:none;
+  background:radial-gradient(ellipse at 50% 0%, rgba(124,92,191,0.04) 0%, transparent 65%);
+  z-index:0;
+}
+.dash-right > * { position:relative; z-index:1; }
+
+.game-header {
+  padding:16px 20px 0;
+  display:flex; align-items:center; gap:12px;
+  flex-shrink:0;
+}
+.gh-iconbox {
+  width:42px; height:42px; flex-shrink:0;
+  background:var(--panel); border:1px solid var(--border2);
+  border-radius:8px;
+  display:flex; align-items:center; justify-content:center;
+  color:var(--text-muted);
+}
+.gh-text h3 { font-size:14px; font-weight:600; color:var(--text); margin-top:4px; }
+.gh-text p  { font-size:11px; color:var(--text-muted); margin-top:2px; }
+
+.dash-sep {
+  margin:14px 20px 0;
+  height:1px; background:var(--border);
+  flex-shrink:0;
+}
+.build-tabs {
+  display:flex; gap:6px; padding:12px 20px 0;
+  flex-shrink:0;
+}
+.build-tab {
+  padding:5px 14px; border-radius:6px; font-size:12px; font-weight:500;
+  border:1px solid; cursor:pointer; transition:all 0.12s;
+  font-family:var(--font);
+}
+.build-tab        { background:var(--bg);     border-color:var(--border);  color:var(--text-muted); }
+.build-tab:hover  { background:var(--panel);  border-color:var(--border2); color:var(--text-dim);   }
+.build-tab.active { background:var(--panel2); border-color:var(--purple);  color:var(--purple-light); }
+
+.changelog {
+  padding:12px 20px; flex:1; overflow:hidden;
+  display:flex; flex-direction:column; gap:1px;
+}
+.cl-line { font-size:12px; color:var(--text-dim); line-height:1.65; }
+.cl-add  { color:var(--cl-add); }
+.cl-sep  { height:4px; }  /* gap before first [-] entry */
+
+/*
+  INJECT BAR — pinned to bottom of right panel
+  No border-radius (flat rectangle).
+*/
+.inject-bar {
+  height:48px; flex-shrink:0;
+  background:var(--green);
+  display:flex; align-items:center; justify-content:center;
+  cursor:pointer; margin-top:auto;
+  border-top:1px solid var(--border);
+  transition:background 0.12s;
+}
+.inject-bar:hover { background:var(--green-hover); }
+.inject-text {
+  font-size:15px; font-weight:500; color:#fff; letter-spacing:0.04em;
+}
+
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- ═══════════════════════════════════════════════════
+       PAGE HEADER
+       ═══════════════════════════════════════════════════ -->
+  <div class="page-hd">
+    <div>
+      <div class="page-hd-logo">Ex<span class="o">o</span>dus</div>
+      <div class="page-hd-sub">UI Design Reference — Master Spec</div>
+    </div>
+    <div class="page-hd-pills">
+      <span class="pill">v2.0</span>
+      <span class="pill pill-p">Dear ImGui · C++17</span>
+      <span class="pill">DX11 · WinHTTP</span>
+      <span class="pill pill-g">Pixel-Perfect Spec</span>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════
+       §01  FOUR-STATE LIVE PREVIEW
+       ═══════════════════════════════════════════════════ -->
+  <div class="sec">
+    <div class="sec-hd">
+      <span class="sec-num">§01</span>
+      <span class="sec-title">Application States — Live Preview</span>
+      <div class="sec-line"></div>
+    </div>
+
+    <div class="quad">
+
+      <!-- ─── A: LOGIN ──────────────────────────────── -->
+      <div class="qp">
+        <span class="qlabel">Login</span>
+        <div class="login-col">
+          <div class="logo logo-lg">Ex<span class="o">o</span>dus</div>
+          <div class="login-logo-gap"></div>
+          <!-- Username field -->
+          <div class="ifield">
+            <div class="ifield-icon">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                <circle cx="7" cy="5" r="2.8" stroke="currentColor" stroke-width="1.3"/>
+                <path d="M1.5 13c0-3.1 2.5-5.6 5.5-5.6s5.5 2.5 5.5 5.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <span class="ifield-text">Username</span>
+          </div>
+          <!-- Password field -->
+          <div class="ifield" style="margin-bottom:0">
+            <div class="ifield-icon">
+              <svg width="12" height="14" viewBox="0 0 12 14" fill="none">
+                <rect x="1" y="6" width="10" height="7.5" rx="1.8" stroke="currentColor" stroke-width="1.3"/>
+                <path d="M3.5 6V4.5a2.5 2.5 0 0 1 5 0V6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <span class="ifield-text" style="letter-spacing:3px">••••••</span>
+          </div>
+          <button class="auth-btn">Authenticate</button>
+        </div>
+      </div>
+
+      <!-- ─── B: LOADING ────────────────────────────── -->
+      <div class="qp">
+        <span class="qlabel">Loading</span>
+        <div class="loading-col">
+          <div class="logo logo-lg">Ex<span class="o">o</span>dus</div>
+          <!--
+            DUAL-RING COUNTER-ROTATING SPINNER
+            Outer ring (::before): ColPurple #7c5cbf — animates forward
+            Inner ring (::after):  ColPurpleLight #9b7fd4 — animates in reverse
+            Both use ease-in-out alternate, producing the converging/diverging
+            gap effect from the reference loader style.
+            Border: 2px solid (matching reference exactly).
+            ImGui equivalent: two PathArcTo calls with +t and -t time offsets.
+          -->
+          <div class="spinner-wrap"></div>
+          <!-- Progress bar: gradient fill, driven by completed step count -->
+          <div class="progress-bar">
+            <div class="progress-fill" style="width:40%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ─── C: RESTRICTED ─────────────────────────── -->
+      <div class="qp">
+        <span class="qlabel">Restricted</span>
+        <div class="restr-col">
+          <div class="logo logo-lg">Ex<span class="o">o</span>dus</div>
+          <p class="restr-msg">Debugging tool detected:</p>
+          <p class="restr-val">{App Name}.</p>
+          <p class="restr-warn">Tampering attempts are logged.</p>
+          <p class="restr-sub">You're HWID has been added to the blacklist</p>
+          <div class="prog-wrap">
+            <div class="prog-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ─── D: DASHBOARD ──────────────────────────── -->
+      <div class="qp dash">
+        <span class="qlabel" style="z-index:10">Dashboard</span>
+        <div class="dash-layout">
+
+          <!-- SIDEBAR 220px -->
+          <div class="dash-left">
+            <div class="logo logo-sm">Ex<span class="o">o</span>dus</div>
+            <div class="dash-logo-gap"></div>
+
+            <div class="game-cards">
+              <!-- OSU — selected -->
+              <div class="game-card sel">
+                <div class="gc-iconbox">
+                  <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                    <circle cx="10" cy="10" r="6.5" stroke="currentColor" stroke-width="1.8"/>
+                    <circle cx="10" cy="10" r="1.5" fill="currentColor"/>
+                  </svg>
+                </div>
+                <span class="gc-name">OSU</span>
+              </div>
+              <!-- CS2 -->
+              <div class="game-card">
+                <div class="gc-iconbox">
+                  <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+                    <circle cx="9" cy="9" r="4.5" stroke="currentColor" stroke-width="1.5"/>
+                    <line x1="9" y1="1"  x2="9"  y2="4"  stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    <line x1="9" y1="14" x2="9"  y2="17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    <line x1="1" y1="9"  x2="4"  y2="9"  stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    <line x1="14" y1="9" x2="17" y2="9"  stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <span class="gc-name">Counter-Strike 2</span>
+              </div>
+              <!-- TF2 -->
+              <div class="game-card">
+                <div class="gc-iconbox">
+                  <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+                    <rect x="7.5" y="2" width="3" height="14" rx="1.5" fill="currentColor"/>
+                    <rect x="2"   y="7.5" width="14" height="3" rx="1.5" fill="currentColor"/>
+                  </svg>
+                </div>
+                <span class="gc-name">Team Fortress 2</span>
+              </div>
+            </div>
+
+            <div class="dash-spacer"></div>
+
+            <!-- User strip -->
+            <div class="user-strip">
+              <div class="user-avatar">C</div>
+              <div class="user-info">
+                <div class="user-name">Cila</div>
+                <div class="user-role">Developer</div>
+              </div>
+              <div class="user-logout">
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                  <path d="M5 2H2.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1H5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                  <path d="M9.5 10L13 7l-3.5-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+                  <line x1="13" y1="7" x2="5.5" y2="7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- DIVIDER 1px -->
+          <div class="dash-divider"></div>
+
+          <!-- RIGHT PANEL -->
+          <div class="dash-right">
+            <!-- Game header row -->
+            <div class="game-header">
+              <div class="gh-iconbox">
+                <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
+                  <circle cx="11" cy="11" r="7.5" stroke="currentColor" stroke-width="2"/>
+                  <circle cx="11" cy="11" r="1.8" fill="currentColor"/>
+                </svg>
+              </div>
+              <div class="gh-text">
+                <h3>OSU</h3>
+                <p>Nightly</p>
+              </div>
+            </div>
+
+            <!-- Horizontal separator -->
+            <div class="dash-sep"></div>
+
+            <!-- Build type tabs -->
+            <div class="build-tabs">
+              <div class="build-tab">Release</div>
+              <div class="build-tab active">Nightly</div>
+              <div class="build-tab">Experimental</div>
+            </div>
+
+            <!-- Changelog -->
+            <div class="changelog">
+              <div class="cl-line"><span class="cl-add">[+]</span> Updated Signature's and pattern list</div>
+              <div class="cl-line"><span class="cl-add">[+]</span> Relax Recode.</div>
+              <div class="cl-sep"></div>
+              <div class="cl-line">[-] Clownfish v1</div>
+            </div>
+
+            <!-- Inject bar — full width of right panel, flush to bottom -->
+            <div class="inject-bar">
+              <span class="inject-text">inject</span>
+            </div>
+          </div>
+
+        </div><!-- /dash-layout -->
+      </div><!-- /dashboard -->
+
+    </div><!-- /quad -->
+
+    <div class="note" style="margin-top:14px">
+      <span class="note-icon">ℹ</span>
+      <span>The grid above is rendered at 1:1 design fidelity. Every measurement, colour, rounding, and spacing value used in the HTML is the authoritative spec for the ImGui implementation. When in doubt, inspect the CSS variables and class styles — they are intentionally verbose for this reason.</span>
+    </div>
+  </div><!-- /§01 -->
+
+
+  <!-- ═══════════════════════════════════════════════════
+       §02  COLOUR TOKENS
+       ═══════════════════════════════════════════════════ -->
+  <div class="sec">
+    <div class="sec-hd">
+      <span class="sec-num">§02</span>
+      <span class="sec-title">Colour Tokens</span>
+      <div class="sec-line"></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+      <!--
+        Every swatch below maps directly to a named ImVec4 in UIHelpers.h.
+        The swatch name IS the function name minus "Col".
+        e.g.  "Bg"  →  ColBg()  →  ImVec4(0.102, 0.102, 0.102, 1.0)
+      -->
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border);width:80px">
+        <div style="height:40px;background:#1a1a1a"></div>
+        <div style="background:var(--panel2);padding:5px 8px">
+          <div style="font-size:10px;font-weight:600;color:var(--text-dim)">Bg</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">#1a1a1a</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">0.102×3</div>
+        </div>
+      </div>
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border);width:80px">
+        <div style="height:40px;background:#222222"></div>
+        <div style="background:var(--panel2);padding:5px 8px">
+          <div style="font-size:10px;font-weight:600;color:var(--text-dim)">Panel</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">#222222</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">0.133×3</div>
+        </div>
+      </div>
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border);width:80px">
+        <div style="height:40px;background:#2a2a2a"></div>
+        <div style="background:var(--panel2);padding:5px 8px">
+          <div style="font-size:10px;font-weight:600;color:var(--text-dim)">Panel2</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">#2a2a2a</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">0.165×3</div>
+        </div>
+      </div>
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border);width:80px">
+        <div style="height:40px;background:#7c5cbf;box-shadow:0 0 12px rgba(124,92,191,0.5)"></div>
+        <div style="background:var(--panel2);padding:5px 8px">
+          <div style="font-size:10px;font-weight:600;color:var(--text-dim)">Purple</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">#7c5cbf</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">.486 .361 .749</div>
+        </div>
+      </div>
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border);width:80px">
+        <div style="height:40px;background:#9b7fd4"></div>
+        <div style="background:var(--panel2);padding:5px 8px">
+          <div style="font-size:10px;font-weight:600;color:var(--text-dim)">PurpleLight</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">#9b7fd4</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">.608 .498 .831</div>
+        </div>
+      </div>
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border);width:80px">
+        <div style="height:40px;background:#4caf78;box-shadow:0 0 12px rgba(76,175,120,0.4)"></div>
+        <div style="background:var(--panel2);padding:5px 8px">
+          <div style="font-size:10px;font-weight:600;color:var(--text-dim)">Green</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">#4caf78</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">.298 .686 .471</div>
+        </div>
+      </div>
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border);width:80px">
+        <div style="height:40px;background:#e05c6e"></div>
+        <div style="background:var(--panel2);padding:5px 8px">
+          <div style="font-size:10px;font-weight:600;color:var(--text-dim)">Red</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">#e05c6e</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">.878 .361 .431</div>
+        </div>
+      </div>
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border);width:80px">
+        <div style="height:40px;background:#e8e8e8"></div>
+        <div style="background:var(--panel2);padding:5px 8px">
+          <div style="font-size:10px;font-weight:600;color:var(--text-dim)">Text</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">#e8e8e8</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">0.910×3</div>
+        </div>
+      </div>
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border);width:80px">
+        <div style="height:40px;background:#888888"></div>
+        <div style="background:var(--panel2);padding:5px 8px">
+          <div style="font-size:10px;font-weight:600;color:var(--text-dim)">TextDim</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">#888888</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">0.533×3</div>
+        </div>
+      </div>
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border);width:80px">
+        <div style="height:40px;background:#555555"></div>
+        <div style="background:var(--panel2);padding:5px 8px">
+          <div style="font-size:10px;font-weight:600;color:var(--text-dim)">TextMuted</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">#555555</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">0.333×3</div>
+        </div>
+      </div>
+      <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border);width:80px">
+        <div style="height:40px;background:#6aaa88"></div>
+        <div style="background:var(--panel2);padding:5px 8px">
+          <div style="font-size:10px;font-weight:600;color:var(--text-dim)">ClAdd</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">#6aaa88</div>
+          <div style="font-size:9px;color:var(--text-muted);font-family:var(--mono)">.416 .667 .533</div>
+        </div>
+      </div>
+    </div>
+    <div class="note">
+      <span class="note-icon">ℹ</span>
+      <span>All colour functions live in <code>UIHelpers.h</code>. Never inline a raw <code>IM_COL32</code> call in view code — always go through the named <code>ColXxx()</code> helpers so palette changes propagate everywhere automatically.</span>
+    </div>
+  </div><!-- /§02 -->
+
+
+  <!-- ═══════════════════════════════════════════════════
+       §03  TYPOGRAPHY
+       ═══════════════════════════════════════════════════ -->
+  <div class="sec">
+    <div class="sec-hd">
+      <span class="sec-num">§03</span>
+      <span class="sec-title">Typography</span>
+      <div class="sec-line"></div>
+    </div>
+    <div class="card">
+      <!--
+        FONT ATLAS  — bake these exact sizes in Application::Init()
+        io.Fonts->AddFontFromFileTTF("resources/DMSans-Regular.ttf", 14.f, &cfg)  // idx 0 — body
+        io.Fonts->AddFontFromFileTTF("resources/DMSans-Regular.ttf", 22.f, &lc)  // idx 1
+        io.Fonts->AddFontFromFileTTF("resources/DMSans-Regular.ttf", 28.f, &lc)  // idx 2
+        io.Fonts->AddFontFromFileTTF("resources/DMSans-Regular.ttf", 32.f, &lc)  // idx 3
+        io.Fonts->AddFontFromFileTTF("resources/DMSans-Regular.ttf", 36.f, &lc)  // idx 4 — large logo
+        OversampleH=3, OversampleV=2, PixelSnapH=false for all slots.
+        FindLogoFont(desiredSize) in UIHelpers.h scans the atlas and returns
+        the closest baked slot — this avoids any blurry re-scaling.
+      -->
+      <div style="display:flex;align-items:baseline;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)">
+        <div style="font-family:var(--font);font-size:36px;font-weight:300;letter-spacing:-0.01em">Ex<span style="color:var(--purple)">o</span>dus</div>
+        <div style="font-size:10px;color:var(--text-muted);font-family:var(--mono);text-align:right">DM Sans 300 · 36px<br>login / loading / restricted logo<br>idx 4 in font atlas</div>
+      </div>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)">
+        <div style="font-family:var(--font);font-size:20px;font-weight:300;letter-spacing:-0.01em">Ex<span style="color:var(--purple)">o</span>dus</div>
+        <div style="font-size:10px;color:var(--text-muted);font-family:var(--mono);text-align:right">DM Sans 300 · 20px<br>dashboard sidebar logo<br>FindLogoFont(20) → idx 1 (22px)</div>
+      </div>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)">
+        <div style="font-size:14px;font-weight:600;color:var(--text)">OSU — Counter-Strike 2</div>
+        <div style="font-size:10px;color:var(--text-muted);font-family:var(--mono);text-align:right">DM Sans 600 · 14px<br>game name in header, bold</div>
+      </div>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)">
+        <div style="font-size:13px;font-weight:400;color:var(--text-dim)">Authenticate · Username · changelog text</div>
+        <div style="font-size:10px;color:var(--text-muted);font-family:var(--mono);text-align:right">DM Sans 400 · 13px<br>body text, fields, restricted msg</div>
+      </div>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)">
+        <div style="font-size:12px;font-weight:500;color:var(--text)">Cila &nbsp;&nbsp; inject &nbsp;&nbsp; [+] Updated Signatures</div>
+        <div style="font-size:10px;color:var(--text-muted);font-family:var(--mono);text-align:right">DM Sans 500 · 12px<br>username in strip, changelog lines</div>
+      </div>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)">
+        <div style="font-size:11px;color:var(--text-muted)">Nightly · Developer · You're HWID has been…</div>
+        <div style="font-size:10px;color:var(--text-muted);font-family:var(--mono);text-align:right">DM Sans 400 · 11px<br>build label, role, restricted sub</div>
+      </div>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;padding:10px 0">
+        <div style="font-size:10px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:var(--text-muted)">LOGIN &nbsp; LOADING &nbsp; RESTRICTED</div>
+        <div style="font-size:10px;color:var(--text-muted);font-family:var(--mono);text-align:right">DM Sans 600 · 10px<br>panel labels (design-doc only, not rendered)</div>
+      </div>
+    </div>
+    <div class="note note-warn">
+      <span class="note-icon">⚠</span>
+      <span>DM Sans weight 300 (Light) is the distinguishing feature of the logo. If the font is missing at runtime, ImGui falls back to <code>AddFontDefault()</code> which uses ProggyClean — the logo will look completely wrong. Always verify <code>GetFileAttributesA("resources/DMSans-Regular.ttf")</code> before calling <code>AddFontFromFileTTF</code>.</span>
+    </div>
+  </div><!-- /§03 -->
+
+
+  <!-- ═══════════════════════════════════════════════════
+       §04  SPACING GRID
+       ═══════════════════════════════════════════════════ -->
+  <div class="sec">
+    <div class="sec-hd">
+      <span class="sec-num">§04</span>
+      <span class="sec-title">Spacing &amp; Geometry</span>
+      <div class="sec-line"></div>
+    </div>
+    <div class="grid-auto">
+
+      <div class="card">
+        <h4>Window Sizes</h4>
+        <pre>
+<span class="k">LOGIN / LOADING / RESTRICTED</span>
+  Client size:   <span class="v">480 × 520</span> px
+  Usable (−32px title bar): <span class="v">480 × 488</span> px
+
+<span class="k">DASHBOARD</span>
+  Client size:   <span class="v">860 × 560</span> px
+  Usable:        <span class="v">860 × 528</span> px
+
+<span class="k">TITLE BAR</span>  (custom chrome, all states)
+  Height:        <span class="v">32</span> px
+  Close button:  <span class="v">44</span> px wide, full height, right-aligned
+  Minimise:      <span class="v">44</span> px wide, left of close
+  Drag region:   remaining width
+  Icon (purple square): <span class="v">14×14</span> px, x=12, vertically centred
+  "Exodus" text: right of icon, body font, ColTextDim</pre>
+      </div>
+
+      <div class="card">
+        <h4>Login — Content Layout</h4>
+        <pre>
+Content column width: <span class="v">280</span> px
+Horizontal centre:    (480 − 280) / 2 = <span class="v">100</span> px from edge
+
+Vertical stack (top → bottom):
+  logo height (36px font)     <span class="v">36</span>
+  gap                         <span class="v">36</span>
+  username field              <span class="v">38</span>   h
+  gap                         <span class="v">10</span>
+  password field              <span class="v">38</span>   h
+  gap                         <span class="v">24</span>
+  authenticate button         <span class="v">40</span>   h
+  ──────────────────────────  ───
+  Total content height       <span class="v">222</span> px
+  Vertical centre offset:   (488−222)/2 = <span class="v">133</span> px</pre>
+      </div>
+
+      <div class="card">
+        <h4>Input Field — Geometry</h4>
+        <pre>
+Width:          <span class="v">280</span> px (set via PushItemWidth)
+Height:         <span class="v">38</span>  px
+Border-radius:  <span class="v">8</span>   px  ← must be applied in AddRect
+Background:     ColPanel  (#222222)
+Border default: ColBorder2 rgba(255,255,255,0.12)
+Border focus:   ColPurpleFocus rgba(124,92,191,0.50)
+
+Icon zone:
+  Width:        <span class="v">36</span>  px
+  Icon centred: <span class="v">18×18</span> conceptual area inside zone
+  Divider at x=36: 1px ColBorder2, inset <span class="v">8px</span> top/bottom
+
+Input text zone:
+  X offset: 36 px (icon zone width)
+  Width: 280 − 36 = <span class="v">244</span> px
+  FramePadding.y = (38 − lineHeight) / 2  (perfect vertical centre)
+  Padding left from divider: <span class="v">8</span> px (FramePadding.x)</pre>
+      </div>
+
+      <div class="card">
+        <h4>Dashboard — Sidebar Layout</h4>
+        <pre>
+Sidebar width:  <span class="v">220</span> px
+CARD_PAD:       <span class="v">16</span>  px  (left/right inset for all content)
+Card width:     220 − 2×16 = <span class="v">188</span> px
+
+Logo: top=<span class="v">18</span>px, left=CARD_PAD, size=<span class="v">20</span>px
+Gap after logo: <span class="v">14</span> px
+
+Game card height:    <span class="v">56</span>  px
+Game card gap:       <span class="v">8</span>   px
+Card border-radius:  <span class="v">8</span>   px  ← must be rendered
+
+Icon box inside card:
+  Size:             <span class="v">36×36</span> px
+  Left inset:       <span class="v">10</span>  px from card left
+  Vertical centre:  (56−36)/2 = <span class="v">10</span> px from top/bottom
+  Border-radius:    <span class="v">6</span>   px
+  Background:       ColBg
+  Border:           ColBorder
+
+Game name x: icon_right + <span class="v">10</span> px
+Game name y: card_top + (56 − lineH) / 2  (vertically centred)</pre>
+      </div>
+
+      <div class="card">
+        <h4>Dashboard — User Strip</h4>
+        <pre>
+Strip height (total): <span class="v">56</span>  px
+  separator:   1 px ColBorder
+  padding top: <span class="v">10</span>  px
+  avatar row:  <span class="v">32</span>  px
+  padding bot: <span class="v">13</span>  px
+
+Avatar:
+  Size:         <span class="v">32×32</span> px
+  Border-radius:<span class="v">6</span>    px
+  Gradient:     AddRectFilledMultiColor
+    TL: rgb(90,64,128)   TR: rgb(124,92,191)
+    BL: rgb(124,92,191)  BR: rgb(90,64,128)
+  Border: ColBorder2, radius=6px
+  Initial letter: CalcTextSize → centred at (avSz/2)
+
+Name:  x = avatar_right + 10,  12px ColText
+Role:  x = name_x,             10px ColTextMuted,  y = name_y + lineH + 3
+Arrow: x = sidebar_right − CARD_PAD − 4 (from right)
+       y = avatar_centreY</pre>
+      </div>
+
+      <div class="card">
+        <h4>Dashboard — Right Panel</h4>
+        <pre>
+Panel width:  860 − 220 − 1 = <span class="v">639</span> px
+Background:   ColBg  (#1a1a1a)
+
+Game header:
+  Top pad:      <span class="v">16</span>  px
+  Left pad:     <span class="v">20</span>  px
+  Icon box:     <span class="v">42×42</span> px, radius=<span class="v">8</span> px, ColPanel bg
+  Name x:       icon_right + <span class="v">12</span> px,  y = icon_top + 4px
+  Build label:  same x,  y = name_y + lineH + 2px  (11px muted)
+
+Separator: gap <span class="v">14</span>px → 1px line → gap <span class="v">12</span>px
+
+Build tabs: left=<span class="v">20</span>px, each <span class="v">90×28</span>px, gap=<span class="v">6</span>px, radius=<span class="v">6</span>px
+
+Changelog: left pad=<span class="v">20</span>px, 12px font, ItemSpacing.y = <span class="v">3</span>px
+           Extra <span class="v">4</span>px VSpace before first [-] entry
+
+INJECT BAR:
+  Height:   <span class="v">48</span>  px
+  Y:        childWindowHeight − 48  (anchored to bottom)
+  Width:    <span class="v">639</span> px  (right panel only — does NOT include sidebar)
+  Colour:   ColGreen / ColGreenHover / ColGreenDark
+  Top line: 1px ColBorder at bar_top
+  Radius:   <span class="v">NONE</span>  (flat rectangle — square bottom corners)</pre>
+      </div>
+
+    </div><!-- /grid-auto -->
+  </div><!-- /§04 -->
+
+
+  <!-- ═══════════════════════════════════════════════════
+       §05  COMPONENT SPECS
+       ═══════════════════════════════════════════════════ -->
+  <div class="sec">
+    <div class="sec-hd">
+      <span class="sec-num">§05</span>
+      <span class="sec-title">Component Specifications</span>
+      <div class="sec-line"></div>
+    </div>
+    <div class="grid-auto">
+
+      <div class="card">
+        <h4>Background Radial Glow</h4>
+        <pre>
+<span class="c">// Present on ALL four states behind all content.
+// Originates from top-centre of each child window.
+// Extremely subtle — 4–6 alpha out of 255.
+// Three concentric circles approximate CSS radial-gradient.</span>
+
+<span class="k">ImVec2</span> c = { winPos.x + winW * <span class="v">0.5f</span>, winPos.y };
+
+dl->AddCircleFilled(c, winW * <span class="v">0.60f</span>, IM_COL32(124,92,191, <span class="v">4</span>), <span class="v">64</span>);
+dl->AddCircleFilled(c, winW * <span class="v">0.38f</span>, IM_COL32(124,92,191, <span class="v">5</span>), <span class="v">48</span>);
+dl->AddCircleFilled(c, winW * <span class="v">0.20f</span>, IM_COL32(124,92,191, <span class="v">6</span>), <span class="v">32</span>);
+
+<span class="c">// Call BEFORE any widget draws so glow is behind everything.
+// For the sidebar use sidebarW as winW.
+// For the right panel use panelW as winW.</span></pre>
+      </div>
+
+      <div class="card">
+        <h4>Logo "Exodus" — 3-Segment Draw</h4>
+        <pre>
+<span class="c">// Rendered as three sequential AddText() calls.
+// Each segment advances pos.x by the segment's measured width.
+// All three segments share the SAME baseline Y.
+// Font: DM Sans weight 300, size = requested fontSize.</span>
+
+<span class="k">void</span> DrawLogoAt(<span class="k">ImVec2</span> pos, <span class="k">float</span> fontSize) {
+  <span class="k">ImFont*</span> f = FindLogoFont(fontSize);
+  <span class="k">float</span>   sz = f->LegacySize;
+  <span class="k">ImU32</span>   cT = ToU32(ColText()),   <span class="c">// "Ex" and "dus"</span>
+          cP = ToU32(ColPurple());  <span class="c">// "o"  only</span>
+
+  <span class="c">// segment: text, colour, advance pos.x</span>
+  seg("Ex",  cT);
+  seg("o",   cP);  <span class="c">// ONLY the letter 'o' is purple</span>
+  seg("dus", cT);
+}
+
+<span class="c">// Centred version (for Login, Loading, Restricted):
+//   ox = (winW - LogoWidth(36)) / 2
+//   ImGui::SetCursorPos({ox, oy});
+//   DrawLogoAt({screen_x, screen_y}, 36.f);
+//   ImGui::Dummy({winW, 36.f}); ← advances cursor past the logo</span></pre>
+      </div>
+
+      <div class="card">
+        <h4>Input Field — Full Draw Sequence</h4>
+        <pre>
+<span class="c">// 1. Background rectangle (filled, rounded)</span>
+dl->AddRectFilled(fp, {fp.x+<span class="v">280</span>, fp.y+<span class="v">38</span>},
+                  ToU32(ColPanel()), <span class="v">8.f</span>);
+
+<span class="c">// 2. Border (outline, same radius)</span>
+dl->AddRect(fp, {fp.x+<span class="v">280</span>, fp.y+<span class="v">38</span>},
+            ToU32(ColBorder2()), <span class="v">8.f</span>, 0, <span class="v">1.f</span>);
+
+<span class="c">// 3. SVG icon (DrawPersonIcon or DrawLockIcon)
+//    centred in {fp.x, fp.y, 36px, 38px} zone</span>
+
+<span class="c">// 4. Vertical divider at x = fp.x + 36</span>
+dl->AddLine({fp.x+<span class="v">36</span>, fp.y+<span class="v">8</span>},
+            {fp.x+<span class="v">36</span>, fp.y+<span class="v">30</span>},
+            ToU32(ColBorder2()), <span class="v">1.f</span>);
+
+<span class="c">// 5. InputText / InputTextWithHint (transparent bg)</span>
+ImGui::SetCursorScreenPos({fp.x + <span class="v">36</span>, fp.y});
+ImGui::SetNextItemWidth(<span class="v">244</span>);
+ImGui::PushStyleColor(ImGuiCol_FrameBg, {0,0,0,0}); ...
+ImGui::InputTextWithHint(label, placeholder, buf, sz, flags);
+ImGui::PopStyleColor(...);
+
+<span class="c">// 6. Focus ring (overdraw border when item is active)</span>
+<span class="k">if</span>(ImGui::IsItemActive())
+  dl->AddRect(fp, {fp.x+<span class="v">280</span>, fp.y+<span class="v">38</span>},
+              ToU32(ColPurpleFocus()), <span class="v">8.f</span>, 0, <span class="v">1.f</span>);</pre>
+      </div>
+
+      <div class="card">
+        <h4>Game Card — Draw Sequence</h4>
+        <pre>
+<span class="c">// cardPos = top-left of the 188×56 card rect
+// cardW   = 188  (sidebarW - 2*CARD_PAD)
+// sel     = this card is the selected game</span>
+
+<span class="c">// 1. Base fill (always panel2)</span>
+dl->AddRectFilled(cardPos, {cardPos.x+<span class="v">188</span>, cardPos.y+<span class="v">56</span>},
+                  ToU32(ColPanel2()), <span class="v">8.f</span>);
+
+<span class="c">// 2. Selection tint (only when sel==true)</span>
+<span class="k">if</span>(sel)
+  dl->AddRectFilled(cardPos, {cardPos.x+<span class="v">188</span>, cardPos.y+<span class="v">56</span>},
+                    ToU32(ColPurpleDim()), <span class="v">8.f</span>);
+
+<span class="c">// 3. Border</span>
+dl->AddRect(cardPos, {cardPos.x+<span class="v">188</span>, cardPos.y+<span class="v">56</span>},
+            ToU32(sel ? ColPurple() : ColBorder2()), <span class="v">8.f</span>, 0, <span class="v">1.f</span>);
+
+<span class="c">// 4. Icon box at (cardPos.x+10, verticalCentre)</span>
+dl->AddRectFilled(ix, ToU32(ColBg()),      <span class="v">6.f</span>);
+dl->AddRect(ix,       ToU32(ColBorder()), <span class="v">6.f</span>, 0, <span class="v">1.f</span>);
+DrawGameIcon(dl, game.id.c_str(), iconPos, <span class="v">36.f</span>);
+
+<span class="c">// 5. Game name text (right of icon, vertically centred)</span>
+dl->AddText({ix + <span class="v">46</span>, cardPos.y + (<span class="v">56</span>-lineH)*<span class="v">0.5f</span>},
+            ToU32(sel ? ColText() : ColTextDim()),
+            game.name.c_str());</pre>
+      </div>
+
+      <div class="card">
+        <h4>Arc Spinner — Animation Math</h4>
+        <pre>
+<span class="c">// Centre: {cx, cy} — computed from content column centre
+// Radius: 32 px
+// Track stroke width: 4 px
+// Arc stroke width:   4 px
+
+// Time-driven, no state required:</span>
+<span class="k">float</span> t   = (<span class="k">float</span>)ImGui::GetTime();
+<span class="k">float</span> a0  = fmodf(t * <span class="v">5.f</span>, 2.f * <span class="v">M_PI</span>); <span class="c">// start angle</span>
+<span class="k">float</span> a1  = a0 + <span class="v">5.0f</span>;   <span class="c">// end angle  (5.0 rad ≈ 286°)</span>
+<span class="k">float</span> aMid = a0 + <span class="v">2.5f</span>; <span class="c">// midpoint for gradient split</span>
+
+<span class="c">// Track ring (very faint)</span>
+dl->AddCircle(c, r, IM_COL32(<span class="v">255</span>,<span class="v">255</span>,<span class="v">255</span>,<span class="v">15</span>), <span class="v">48</span>, <span class="v">4.f</span>);
+
+<span class="c">// Leading half: purple (tail of arc)</span>
+dl->PathArcTo(c, r, a0,   aMid, <span class="v">24</span>);
+dl->PathStroke(ToU32(ColPurple()),      <span class="k">false</span>, <span class="v">4.f</span>);
+
+<span class="c">// Trailing half: purple-light (bright tip at front)</span>
+dl->PathArcTo(c, r, aMid, a1,   <span class="v">24</span>);
+dl->PathStroke(ToU32(ColPurpleLight()), <span class="k">false</span>, <span class="v">4.f</span>);
+
+<span class="c">// Speed: 5 rad/s → 1.257 s per revolution (CSS was 1.2 s)</span></pre>
+      </div>
+
+      <div class="card">
+        <h4>Progress Bar (Loading) — Gradient</h4>
+        <pre>
+<span class="c">// Width: 280 px (contentW). Height: 4 px.
+// Fraction: 0.0 – 1.0 from GetLoadingProgress().
+// Uses AddRectFilledMultiColor for gradient (no solid colour).</span>
+
+<span class="k">float</span> fillW = contentW * progress;
+
+<span class="c">// Track</span>
+dl->AddRectFilled(bp, {bp.x+<span class="v">280</span>, bp.y+<span class="v">4</span>},
+                  ToU32(ColPanel2()), <span class="v">2.f</span>);
+
+<span class="c">// Gradient fill: purple (left) → purple-light (right)</span>
+dl->AddRectFilledMultiColor(
+  bp, {bp.x + fillW, bp.y + <span class="v">4</span>},
+  ToU32(ColPurple()),      ToU32(ColPurpleLight()),  <span class="c">// top L→R</span>
+  ToU32(ColPurpleLight()), ToU32(ColPurple()));      <span class="c">// bot R→L</span>
+
+ImGui::Dummy({<span class="v">280</span>, <span class="v">4</span>});  <span class="c">// advance cursor</span></pre>
+      </div>
+
+      <div class="card">
+        <h4>Progress Bar (Restricted) — Static + Shimmer</h4>
+        <pre>
+<span class="c">// Width: 300 px. Height: 4 px. Fill: 60% (FIXED — decorative only).
+// Same gradient as loading bar but with an extra shimmer cap.</span>
+
+<span class="k">const float</span> fw = contentW * <span class="v">0.60f</span>; <span class="c">// = 180 px</span>
+
+<span class="c">// Track</span>
+dl->AddRectFilled(pos, {pos.x+<span class="v">300</span>, pos.y+<span class="v">4</span>},
+                  ToU32(ColPanel2()), <span class="v">2.f</span>);
+
+<span class="c">// Gradient fill</span>
+dl->AddRectFilledMultiColor(
+  pos, {pos.x+fw, pos.y+<span class="v">4</span>},
+  ToU32(ColPurple()),      ToU32(ColPurpleLight()),
+  ToU32(ColPurpleLight()), ToU32(ColPurple()));
+
+<span class="c">// Shimmer cap at leading edge  (bright white, very transparent)</span>
+dl->AddRectFilled(
+  {pos.x + fw + <span class="v">6</span>,  pos.y},
+  {pos.x + fw + <span class="v">30</span>, pos.y + <span class="v">4</span>},
+  IM_COL32(<span class="v">255</span>,<span class="v">255</span>,<span class="v">255</span>,<span class="v">28</span>), <span class="v">2.f</span>);
+
+ImGui::Dummy({<span class="v">300</span>, <span class="v">4</span>});</pre>
+      </div>
+
+      <div class="card">
+        <h4>Inject Bar — Draw + Hit Test</h4>
+        <pre>
+<span class="c">// Anchored to bottom of right panel child window.
+// NO border-radius — flat rectangle flush to window bottom.</span>
+
+<span class="k">float</span> childH = ImGui::GetWindowHeight();
+ImGui::SetCursorPos({<span class="v">0.f</span>, childH - <span class="v">48.f</span>});
+
+<span class="k">ImVec2</span> bS = ImGui::GetCursorScreenPos();
+<span class="k">ImVec2</span> bE = {bS.x + panelW, bS.y + <span class="v">48.f</span>};
+
+<span class="c">// Top separator line</span>
+dl->AddLine({bS.x, bS.y}, {bE.x, bS.y},
+            ToU32(ColBorder()), <span class="v">1.f</span>);
+
+<span class="c">// Button fill (colour depends on state + hover)</span>
+<span class="k">bool</span>   loaded = m_state->IsModLoaded();
+<span class="k">bool</span>   hov    = ImGui::IsMouseHoveringRect({bS.x, bS.y+<span class="v">1</span>}, bE);
+<span class="k">ImVec4</span> col    = loaded    ? ColGreenDark()
+               : hov       ? ColGreenHover()
+               :              ColGreen();
+dl->AddRectFilled({bS.x, bS.y+<span class="v">1</span>}, bE, ToU32(col));
+
+<span class="c">// Centred text</span>
+<span class="k">const char*</span> lbl = loaded ? "unload" : "inject";
+<span class="k">ImVec2</span> ts = ImGui::CalcTextSize(lbl);
+dl->AddText({bS.x+(panelW-ts.x)*<span class="v">.5f</span>,
+             bS.y+<span class="v">1</span>+(<span class="v">47</span>-ts.y)*<span class="v">.5f</span>},
+            IM_COL32(<span class="v">255</span>,<span class="v">255</span>,<span class="v">255</span>,<span class="v">255</span>), lbl);
+
+<span class="c">// Hit test</span>
+ImGui::InvisibleButton("##inj", {panelW, <span class="v">48.f</span>});
+<span class="k">if</span>(ImGui::IsItemClicked())
+  m_state->SetModLoaded(!loaded);</pre>
+      </div>
+
+    </div><!-- /grid-auto -->
+  </div><!-- /§05 -->
+
+
+  <!-- ═══════════════════════════════════════════════════
+       §06  STATE MACHINE
+       ═══════════════════════════════════════════════════ -->
+  <div class="sec">
+    <div class="sec-hd">
+      <span class="sec-num">§06</span>
+      <span class="sec-title">State Machine &amp; Transitions</span>
+      <div class="sec-line"></div>
+    </div>
+    <div class="card">
+      <!--
+        State transitions are managed exclusively by AppStateManager.
+        TransitionTo() and TransitionToRestricted() are the only entry points.
+        Views MUST NOT set AppState directly — they call TransitionTo().
+        The mutex inside AppStateManager serialises concurrent writes from the
+        auth worker thread and the security heartbeat thread.
+      -->
+      <pre style="line-height:2">
+<span class="c">// ── Happy path ────────────────────────────────────────────────────</span>
+<span class="k">LOGIN</span>  →  [user submits credentials]
+        →  StartLoginAsync() fires auth worker thread
+        →  TransitionTo(Loading)  ← happens immediately before auth completes
+        →  auth worker: r = m_auth->Login(user, pass)
+        →  if(r.success): SetUser(info), TransitionTo(<span class="k">Dashboard</span>)
+
+<span class="c">// ── HWID failure ──────────────────────────────────────────────────</span>
+<span class="k">LOGIN</span>  →  auth worker: r.hwidStatus == "mismatch"
+        →  TransitionToRestricted(RestrictedReason::<span class="k">HwidMismatch</span>)
+<span class="k">LOGIN</span>  →  auth worker: r.hwidStatus == "reset_limit"
+        →  TransitionToRestricted(RestrictedReason::<span class="k">HwidResetLimitExceeded</span>)
+
+<span class="c">// ── Credential failure  (stays on Login) ──────────────────────────</span>
+<span class="k">LOGIN</span>  →  !r.success, hwidStatus normal
+        →  m_errorMsg = r.message; TransitionTo(<span class="k">Login</span>)
+
+<span class="c">// ── Security heartbeat (Dashboard only) ───────────────────────────</span>
+<span class="k">DASHBOARD</span> → heartbeat fires every 3000 ms
+           → CheckDebuggerPresent()  → TransitionToRestricted(DebuggerDetected)
+           → !CheckHeapSane()        → TransitionToRestricted(IntegrityFailure)
+           → !CheckIntegrityValid()  → TransitionToRestricted(IntegrityFailure)
+
+<span class="c">// ── Window resize on transition ───────────────────────────────────</span>
+<span class="c">// Application::Run() detects state change and calls SetWindowPos()
+// to resize the OS window: 480×520 ↔ 860×560.
+// The resize is centred on screen each time.</span></pre>
+    </div>
+    <div class="note note-err">
+      <span class="note-icon">✕</span>
+      <span>The cosmetic loading pipeline in <code>LoadingView::StartValidationPipeline</code> currently ignores auth outcome and always transitions to Dashboard — this is a known bug (see review §Critical-1). The pipeline must check <code>AppStateManager::GetAuthSuccess()</code> before its final <code>TransitionTo(Dashboard)</code> call.</span>
+    </div>
+  </div><!-- /§06 -->
+
+
+  <!-- ═══════════════════════════════════════════════════
+       §07  LAYOUT GEOMETRY (IMGUI RENDER ORDER)
+       ═══════════════════════════════════════════════════ -->
+  <div class="sec">
+    <div class="sec-hd">
+      <span class="sec-num">§07</span>
+      <span class="sec-title">Per-View Render Order</span>
+      <div class="sec-line"></div>
+    </div>
+    <div class="grid-auto">
+
+      <div class="card">
+        <h4>Root Frame (every frame)</h4>
+        <pre>
+ImGui::SetNextWindowPos({0,0});
+ImGui::SetNextWindowSize(io.DisplaySize);
+ImGui::Begin("##root", nullptr, NoTitleBar|NoResize|...);
+
+  RenderTitleBar();  <span class="c">// draws into root window DrawList</span>
+
+  SetCursorPos({0, TITLE_H});  <span class="c">// TITLE_H = 32</span>
+  BeginChild("##view", {winW, winH-TITLE_H}, ...);
+    SetCursorPos({0, 0});
+    <span class="k">switch</span>(state) {
+      case Login:      LoginView::Render();
+      case Loading:    LoadingView::Render();
+      case Dashboard:  DashboardView::Render();
+      case Restricted: RestrictedView::Render();
+    }
+  EndChild();
+
+ImGui::End();
+ImGui::Render();</pre>
+      </div>
+
+      <div class="card">
+        <h4>LoginView::Render()</h4>
+        <pre>
+<span class="c">// 1. Background glow (DrawList, behind everything)</span>
+DrawBgGlow(dl, winPos, winW, winH);
+
+<span class="c">// 2. Compute content offset (centred)</span>
+ox = (winW - <span class="v">280</span>) * <span class="v">0.5f</span>;
+oy = (winH - <span class="v">222</span>) * <span class="v">0.5f</span>;
+
+SetCursorPos({ox, oy});
+BeginGroup();
+  DrawLogoCentred(<span class="v">36.f</span>);   <span class="c">// logo + Dummy({winW, 36})</span>
+  VSpace(<span class="v">36</span>);
+  InputField("##user", ..., placeholder="Username", icon=Person);
+  VSpace(<span class="v">10</span>);
+  InputField("##pass", ..., password=true, icon=Lock);
+  VSpace(<span class="v">24</span>);
+  <span class="k">if</span>(!errorMsg.empty()) { ... VSpace(8); }
+  PurpleButton("Authenticate", {<span class="v">280</span>, <span class="v">40</span>});
+EndGroup();</pre>
+      </div>
+
+      <div class="card">
+        <h4>LoadingView::Render()</h4>
+        <pre>
+DrawBgGlow(dl, winPos, winW, winH);
+
+ox = (winW - <span class="v">280</span>) * <span class="v">0.5f</span>;
+oy = (winH - totalH) * <span class="v">0.5f</span>;  <span class="c">// totalH ≈ 280</span>
+
+SetCursorPos({ox, oy});
+BeginGroup();
+  DrawLogoCentred(<span class="v">36.f</span>);
+  VSpace(<span class="v">32</span>);
+  <span class="c">// Spinner (via DrawList, Dummy reserves space)</span>
+  DrawSpinner({cx, cy}, <span class="v">32.f</span>, <span class="v">4.f</span>);
+  Dummy({<span class="v">280</span>, <span class="v">64</span>});
+  VSpace(<span class="v">28</span>);
+  <span class="c">// Progress bar (gradient via AddRectFilledMultiColor)</span>
+  [draw bar]; Dummy({<span class="v">280</span>, <span class="v">4</span>});
+  VSpace(<span class="v">16</span>);
+  <span class="c">// Step list (5 rows, ItemSpacing.y=5)</span>
+  <span class="k">for</span>(auto& step : steps) DrawStepItem(...);
+EndGroup();</pre>
+      </div>
+
+      <div class="card">
+        <h4>RestrictedView::Render()</h4>
+        <pre>
+DrawBgGlow(dl, winPos, winW, winH);
+
+ox = (winW - <span class="v">300</span>) * <span class="v">0.5f</span>;
+oy = (winH - totalH) * <span class="v">0.5f</span>;
+
+SetCursorPos({ox, oy});
+BeginGroup();
+  DrawLogoCentred(<span class="v">36.f</span>);
+  VSpace(<span class="v">24</span>);
+  <span class="c">// Walk newline-separated message, centre-align each line:</span>
+  <span class="k">for each</span> line:
+    lx = ox + (contentW - CalcTextSize(line).x) * <span class="v">0.5f</span>;
+    SetCursorPosX(lx);
+    PushStyleColor(ImGuiCol_Text, lineColour);
+    TextUnformatted(line);
+    PopStyleColor();
+  VSpace(<span class="v">24</span>);
+  <span class="c">// Static gradient progress bar + shimmer cap</span>
+  [draw bar]; Dummy({<span class="v">300</span>, <span class="v">4</span>});
+EndGroup();</pre>
+      </div>
+
+      <div class="card">
+        <h4>DashboardView::Render()</h4>
+        <pre>
+<span class="c">// Left child — sidebar</span>
+PushStyleColor(ChildBg, ColPanel());
+BeginChild("##sb", {<span class="v">220</span>, winH}, false, NoScrollbar);
+  RenderSidebar(<span class="v">220</span>, winH);
+EndChild();
+PopStyleColor();
+
+<span class="c">// 1px divider (raw AddLine into parent DrawList)</span>
+SameLine(0,0);
+[draw divider line];
+SameLine(0,1);
+
+<span class="c">// Right child — main panel</span>
+PushStyleColor(ChildBg, ColBg());
+BeginChild("##rc", {winW-<span class="v">221</span>, winH}, false, NoScrollbar);
+  RenderMainPanel(panelW, winH);
+  <span class="c">// RenderInjectBar() is called INSIDE RenderMainPanel</span>
+  <span class="c">// using SetCursorPos({0, childH-48}) anchoring</span>
+EndChild();
+PopStyleColor();</pre>
+      </div>
+
+    </div>
+  </div><!-- /§07 -->
+
+
+  <!-- ═══════════════════════════════════════════════════
+       §08  IMGUI STYLE BLOCK  (ApplyImGuiStyle)
+       ═══════════════════════════════════════════════════ -->
+  <div class="sec">
+    <div class="sec-hd">
+      <span class="sec-num">§08</span>
+      <span class="sec-title">ImGui Global Style — <code>ApplyImGuiStyle()</code></span>
+      <div class="sec-line"></div>
+    </div>
+    <div class="card">
+      <pre>
+<span class="c">// ── Rounding ────────────────────────────────────────────────────</span>
+<span class="k">s</span>.WindowRounding    = <span class="v">8.f</span>;   <span class="c">// outer window corners</span>
+<span class="k">s</span>.FrameRounding     = <span class="v">6.f</span>;   <span class="c">// widgets (buttons, InputText)</span>
+<span class="k">s</span>.GrabRounding      = <span class="v">6.f</span>;
+<span class="k">s</span>.PopupRounding     = <span class="v">6.f</span>;
+<span class="k">s</span>.ScrollbarRounding = <span class="v">4.f</span>;
+<span class="k">s</span>.TabRounding       = <span class="v">4.f</span>;
+<span class="c">// NOTE: input field and card rounding is applied via AddRect(... radius=8/6).
+//       FrameRounding is mostly for ImGui::Button (PurpleButton wrapper).</span>
+
+<span class="c">// ── Borders ─────────────────────────────────────────────────────</span>
+<span class="k">s</span>.WindowBorderSize  = <span class="v">0.f</span>;   <span class="c">// custom chrome handles the window border</span>
+<span class="k">s</span>.FrameBorderSize   = <span class="v">1.f</span>;   <span class="c">// widgets have a 1px frame border</span>
+
+<span class="c">// ── Padding / spacing ────────────────────────────────────────────</span>
+<span class="k">s</span>.WindowPadding    = {<span class="v">0,  0</span>};   <span class="c">// all padding is manual in this codebase</span>
+<span class="k">s</span>.FramePadding     = {<span class="v">10, 6</span>};   <span class="c">// widget internal padding</span>
+<span class="k">s</span>.ItemSpacing      = {<span class="v">8,  6</span>};   <span class="c">// default gap between items</span>
+<span class="k">s</span>.ItemInnerSpacing = {<span class="v">6,  4</span>};
+<span class="k">s</span>.ScrollbarSize    = <span class="v">8.f</span>;
+<span class="k">s</span>.IndentSpacing    = <span class="v">16.f</span>;
+
+<span class="c">// ── Colour table (abridged — see Application.cpp for full list) ──</span>
+c[ImGuiCol_WindowBg]        = {<span class="v">0.102, 0.102, 0.102, 1</span>};  <span class="c">// #1a1a1a</span>
+c[ImGuiCol_ChildBg]         = {<span class="v">0.133, 0.133, 0.133, 1</span>};  <span class="c">// #222222  (overridden per child)</span>
+c[ImGuiCol_FrameBg]         = {<span class="v">0.133, 0.133, 0.133, 1</span>};  <span class="c">// InputText default bg</span>
+c[ImGuiCol_FrameBgHovered]  = {<span class="v">0.486, 0.361, 0.749, 0.18</span>};
+c[ImGuiCol_FrameBgActive]   = {<span class="v">0.486, 0.361, 0.749, 0.28</span>};
+c[ImGuiCol_Border]          = {<span class="v">1, 1, 1, 0.08</span>};
+c[ImGuiCol_Button]          = {<span class="v">0.486, 0.361, 0.749, 0.90</span>};  <span class="c">// purple buttons default</span>
+c[ImGuiCol_ButtonHovered]   = {<span class="v">0.608, 0.498, 0.831, 1.00</span>};
+c[ImGuiCol_ButtonActive]    = {<span class="v">0.380, 0.270, 0.620, 1.00</span>};
+c[ImGuiCol_Text]            = {<span class="v">0.910, 0.910, 0.910, 1</span>};    <span class="c">// #e8e8e8</span>
+c[ImGuiCol_TextDisabled]    = {<span class="v">0.533, 0.533, 0.533, 1</span>};    <span class="c">// #888888</span>
+c[ImGuiCol_TextSelectedBg]  = {<span class="v">0.486, 0.361, 0.749, 0.35</span>};</pre>
+    </div>
+  </div><!-- /§08 -->
+
+
+  <!-- ═══════════════════════════════════════════════════
+       FOOTER
+       ═══════════════════════════════════════════════════ -->
+  <footer style="border-top:1px solid var(--border);padding-top:24px;margin-top:48px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+    <div style="font-size:22px;font-weight:300;color:var(--text-muted);letter-spacing:-0.01em">
+      Ex<span style="color:var(--purple)">o</span>dus Loader
+    </div>
+    <div style="font-size:11px;color:var(--text-muted);font-family:var(--mono)">
+      Design Reference v2.0 · Pixel-Perfect Spec · Confidential
+    </div>
+  </footer>
+
+</div><!-- /page -->
+</body>
+</html>
